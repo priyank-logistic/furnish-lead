@@ -9,6 +9,15 @@ Everything runs on this computer. Recordings are not uploaded anywhere.
 
 To understand or change the code, read [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
 
+## Setup
+
+    uv venv --python 3.12
+    uv pip install -r requirements.txt --override overrides.txt
+
+Use both files: without `overrides.txt`, a CPU-only package replaces the GPU one. ffmpeg and
+the models are also needed, see [HOW_IT_WORKS.md](HOW_IT_WORKS.md). On a new computer the
+first call takes about 40 seconds longer while the GPU prepares itself. This happens once.
+
 ## Test page
 
     .venv/bin/python server.py
@@ -63,7 +72,7 @@ recognised takes a name from `--names`, or becomes "Speaker 1", "Speaker 2".
 |---|---|
 | Speech to text, English | Whisper large-v3 (faster-whisper) |
 | Speech to text, Gujarati and Hindi | LekhNayak/indic-whisper-turbo |
-| Telling voices apart | 3D-Speaker ERes2Net (sherpa-onnx) |
+| Telling voices apart | 3D-Speaker ERes2Net (onnxruntime-gpu) |
 
 If a recording is stereo with one person on each side, the side identifies the
 speaker, which is more reliable than separating voices in a mono recording.

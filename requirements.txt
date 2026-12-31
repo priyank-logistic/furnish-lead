@@ -1,8 +1,10 @@
+# Install with the command under "Setup" in README.md.
 faster-whisper
-sherpa-onnx
+kaldi-native-fbank
 numpy
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
+onnxruntime-gpu[cuda,cudnn]==1.26.*  # the last version for CUDA 12, which faster-whisper uses
 fastapi
 uvicorn
 python-multipart

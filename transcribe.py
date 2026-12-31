@@ -39,6 +39,7 @@ REPLIES = set("""હા હાં હં હમ હમમ ઓકે બરાબ
 ENDINGS = set("""માં માંથી ને નું ની નો ના નાં થી એ ઓ વાળો વાળી વાળું વાળા
 में को का की के से ने पर वाला वाली वाले""".split())  # may follow a word from words.txt
 SWITCH_COST = 0.3  # higher = fewer, longer turns
+GPU_BATCH = 16  # voice clips per step on the GPU; higher uses more memory
 VOICE_MATCH = 0.4  # minimum cosine similarity; in tests same person 0.46-0.70, different 0.20-0.24
 
 
@@ -181,7 +182,7 @@ def fix_sentence_edges(words):
     return words
 
 
-def diarize(samples, speakers):
+def diarize(samples, speakers, device):
     """Find who speaks when, as (start, end, speaker) turns.
 
     Every 0.3 s of speech gets a voice fingerprint. Fingerprints are grouped by spectral
@@ -207,9 +208,7 @@ def diarize(samples, speakers):
         start = int(max(low, min(centre - window / 2, high - window)))
         return samples[start:min(high, start + window)]
 
-    embed = make_embedder(threads=1)
-    with ThreadPoolExecutor(THREADS) as pool:
-        prints = np.array(list(pool.map(lambda s: embed(clip(s)), spots)))
+    prints = fingerprints([clip(s) for s in spots], device)
     # Very short clips give poor fingerprints: label them, but do not let them shape the groups.
     solid = np.array([len(clip(s)) >= 0.8 * window for s in spots])
     if speakers == 1 or solid.sum() < 8:
@@ -303,29 +302,94 @@ def speaker_of(start, end, turns):
     return max(turns, key=overlap)[2]
 
 
-def make_embedder(threads=THREADS):
-    import sherpa_onnx as so
-    extractor = so.SpeakerEmbeddingExtractor(
-        so.SpeakerEmbeddingExtractorConfig(model=str(EMBEDDING), num_threads=threads))
+@functools.lru_cache(maxsize=None)
+def load_embedder(device):
+    """Return (voice fingerprint model, whether it runs on the GPU)."""
+    import onnxruntime as ort
+    ort.set_default_logger_severity(3)  # errors only
+    options = ort.SessionOptions()
+    options.log_severity_level = 3
+    options.intra_op_num_threads = 1  # fingerprints() runs several clips side by side instead
+    if device != "cpu":
+        ort.preload_dlls(directory="")  # the pip-installed CUDA libraries
+        # DEFAULT avoids long tuning for each new clip length.
+        gpu = {"cudnn_conv_algo_search": "DEFAULT", "arena_extend_strategy": "kSameAsRequested"}
+        model = ort.InferenceSession(str(EMBEDDING), options, providers=[("CUDAExecutionProvider", gpu),
+                                                                         "CPUExecutionProvider"])
+        if "CUDAExecutionProvider" in model.get_providers():
+            return model, True
+        if device == "cuda":
+            raise RuntimeError("speaker separation could not start on the GPU; see Setup in README.md")
+        print("GPU unavailable for speaker separation; using CPU, which is slower.", file=sys.stderr)
+    return ort.InferenceSession(str(EMBEDDING), options, providers=["CPUExecutionProvider"]), False
 
-    def embed(samples):
-        stream = extractor.create_stream()
-        stream.accept_waveform(RATE, samples)
-        stream.input_finished()
-        vector = np.array(extractor.compute(stream))
-        return vector / np.linalg.norm(vector)
-    return embed
+
+def voice_features(samples):
+    """The sound picture the fingerprint model was trained on: 80 mel bands every 10 ms."""
+    import kaldi_native_fbank as knf
+    options = knf.FbankOptions()
+    options.frame_opts.samp_freq = RATE
+    options.frame_opts.dither = 0
+    options.frame_opts.snip_edges = False
+    options.mel_opts.num_bins = 80
+    options.mel_opts.low_freq = 20
+    options.mel_opts.high_freq = -400
+    options.energy_floor = 0
+    bank = knf.OnlineFbank(options)
+    bank.accept_waveform(RATE, samples)
+    bank.input_finished()
+    frames = np.array([bank.get_frame(i) for i in range(bank.num_frames_ready)], np.float32)
+    return frames - frames.mean(axis=0)
 
 
-def match_voices(clips):
+def fingerprints(clips, device):
+    """One voice fingerprint per clip, as rows of length 1."""
+    model, on_gpu = load_embedder(device)
+    with ThreadPoolExecutor(THREADS) as pool:
+        features = list(pool.map(voice_features, clips))
+        prints = None
+        if on_gpu:
+            try:
+                prints = gpu_prints(model, features)
+            except Exception as err:  # most often another program has filled the GPU memory
+                if device == "cuda":
+                    raise
+                print(f"GPU failed during speaker separation ({err}); using CPU.", file=sys.stderr)
+                model, _ = load_embedder("cpu")
+        if prints is None:
+            prints = np.array(list(pool.map(lambda f: model.run(None, {"x": f[None]})[0][0], features)))
+    return prints / np.linalg.norm(prints, axis=1, keepdims=True)
+
+
+def gpu_prints(model, features):
+    import onnxruntime as ort
+    batches = []  # only clips of equal length can share a batch
+    order = sorted(range(len(features)), key=lambda i: len(features[i]))
+    for _, same in itertools.groupby(order, key=lambda i: len(features[i])):
+        same = list(same)
+        batches += [same[i:i + GPU_BATCH] for i in range(0, len(same), GPU_BATCH)]
+    release = ort.RunOptions()
+    release.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+    prints = [None] * len(features)
+    for batch in batches:
+        # The last batch hands spare GPU memory back for the text and summary models.
+        found = model.run(None, {"x": np.stack([features[i] for i in batch])},
+                          release if batch is batches[-1] else None)[0]
+        for i, vector in zip(batch, found):
+            prints[i] = vector
+    return np.array(prints)
+
+
+def match_voices(clips, device):
     """Map speaker id -> saved name, best matches first, each name used once."""
     files = [f for f in sorted((ROOT / "voices").iterdir()) if f.suffix.lower() in AUDIO_EXT]
     if not files:
         return {}
-    embed = make_embedder()
-    saved = {f.stem: embed(load_audio(f).mean(axis=0)) for f in files}
-    scores = sorted(((float(embed(clip) @ vec), spk, name)
-                     for spk, clip in clips.items() if len(clip) >= RATE
+    clips = {spk: clip for spk, clip in clips.items() if len(clip) >= RATE}
+    prints = fingerprints([load_audio(f).mean(axis=0) for f in files] + list(clips.values()), device)
+    saved = dict(zip([f.stem for f in files], prints))
+    scores = sorted(((float(vector @ vec), spk, name)
+                     for spk, vector in zip(clips, prints[len(files):])
                      for name, vec in saved.items()), reverse=True)
     names = {}
     for score, spk, name in scores:
@@ -359,8 +423,8 @@ def process(path, args, report=lambda stage, done=0: None):
     else:
         method = "voice separation"
         mono = audio.mean(axis=0)
-        with ThreadPoolExecutor(1) as pool:  # speakers on the CPU while the GPU writes the text
-            pending = pool.submit(diarize, mono, args.speakers)
+        with ThreadPoolExecutor(1) as pool:  # find speakers while the text is written
+            pending = pool.submit(diarize, mono, args.speakers, args.device)
             found = transcribe(mono, language, args.device, report)
             report("speakers")
             turns = pending.result()
@@ -374,7 +438,7 @@ def process(path, args, report=lambda stage, done=0: None):
     words.sort(key=lambda w: w[0])
     if language in INDIC:
         words = correct_words(words, load_corrections())
-    names = match_voices(clips)
+    names = match_voices(clips, args.device)
     spare = [n for n in args.names if n not in names.values()]
     for spk in dict.fromkeys(w[3] for w in words):
         if spk not in names:

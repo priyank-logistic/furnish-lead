@@ -25,7 +25,7 @@ Two things happen to each recording, and then they are joined:
 | `server.py` | The API and the test page, on port 8200 |
 | `index.html` | The test page: upload form, animation and result |
 | `words.txt` | Business words that are often misspelled, and their correct form. Edit this freely |
-| `requirements.txt` | Python packages needed |
+| `requirements.txt`, `overrides.txt` | Python packages needed. Install with the command in README.md |
 | `models/` | The AI models (about 4.5 GB) |
 | `recordings/` | Call recordings, including uploads from the page |
 | `voices/` | Optional voice samples, such as `Henil.wav`, for automatic names |
@@ -71,7 +71,9 @@ because they would not fit on the GPU. To use another Ollama model, change `MODE
 | 9. Add names | `match_voices` | Uses `voices/` samples first, then typed names, then "Speaker 1" |
 | 10. Save | `process` | Writes the `.txt` and `.json` files |
 
-Steps 4 and 5 run at the same time: words on the GPU, voices on the CPU.
+Steps 4 and 5 run at the same time, both on the GPU. If the GPU is full or missing, step 5 uses
+the CPU instead: the result is the same, but slower. Finding speech and preparing the sound
+are small jobs that always use the CPU.
 
 ### Step 4 in detail: writing the words
 
@@ -86,7 +88,7 @@ Steps 4 and 5 run at the same time: words on the GPU, voices on the CPU.
 
 1. Find the parts of the recording that contain speech.
 2. About every 0.3 seconds, turn a 1.2-second piece of sound into a **voice fingerprint**, a
-   list of numbers that is similar for the same person.
+   list of numbers that is similar for the same person (`fingerprints`).
 3. Group similar fingerprints. Each group is one person (`spectral_groups`).
 4. Smooth the result, so the speaker does not jump back and forth too quickly.
 
@@ -139,7 +141,8 @@ separate Python environment with `ctranslate2 transformers torch safetensors` in
 |---|---|---|
 | faster-whisper | 1.2.1 | Runs the Whisper models |
 | ctranslate2 | 4.9.5 | Fast engine used by faster-whisper |
-| sherpa-onnx | 2.0.4 | Runs the voice fingerprint model |
+| onnxruntime-gpu | 1.26.0 | Runs the voice fingerprint model on the GPU |
+| kaldi-native-fbank | 1.24.0 | Prepares sound for the voice fingerprint model |
 | numpy | 2.6.0 | Calculations |
 
 ffmpeg must also be installed on the computer.
@@ -151,6 +154,7 @@ All of these are in `transcribe.py`, near the top unless noted.
 | Setting | Now | Effect |
 |---|---|---|
 | `SWITCH_COST` | 0.3 | Higher gives fewer, longer turns. At 0.6 a short "Yes, ma'am" went to the wrong person |
+| `GPU_BATCH` | 16 | Voice clips handled together on the GPU. Higher uses more GPU memory |
 | `VOICE_MATCH` | 0.4 | Higher makes matching with `voices/` stricter |
 | `REPLIES` | list of words | Short replies, such as "હા", that stay with the person who said them |
 | `WHISPER_INDIC` | model folder | The model used for Gujarati and Hindi |

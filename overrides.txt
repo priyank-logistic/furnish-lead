@@ -1,0 +1,2 @@
+# faster-whisper asks for the CPU-only onnxruntime, which would replace onnxruntime-gpu. Never install it.
+onnxruntime; sys_platform == "never"

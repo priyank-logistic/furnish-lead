@@ -1,0 +1,155 @@
+# How furnish_lead works
+
+This project turns a call recording into text that shows who said what. Everything runs
+on this computer. For the commands to run it, see [README.md](README.md).
+
+## The big picture
+
+    index.html  --upload-->  server.py  -->  transcribe.py  -->  output/*.txt and *.json
+     (page)                  (receives)      (all the real work)
+
+Two things happen to each recording, and then they are joined:
+
+1. **Whisper** (speech to text) writes the words, with the time of each word.
+2. A **voice model** works out who was speaking at each moment.
+3. The code matches the two by time: this word was said at 0:22, Person 2 was speaking
+   at 0:22, so this word belongs to Person 2.
+
+## Files and folders
+
+| Path | What it is |
+|---|---|
+| `transcribe.py` | The main program. Also works alone from the terminal |
+| `server.py` | Small local web server for the test page, on port 8200 |
+| `index.html` | The test page: upload form, animation and result |
+| `requirements.txt` | Python packages needed |
+| `models/` | The AI models (about 4.5 GB) |
+| `recordings/` | Call recordings, including uploads from the page |
+| `voices/` | Optional voice samples, such as `Henil.wav`, for automatic names |
+| `output/` | Finished transcripts |
+| `.venv/` | Installed Python packages |
+
+## Is there a prompt file?
+
+No, and none is needed. Prompts are written instructions for chat models such as ChatGPT
+or Claude. The models here are different: they take sound in and give text or a voice
+fingerprint out. They do not follow instructions.
+
+What controls the result instead is the **settings** in `transcribe.py`. See
+"Settings you can change" below.
+
+Two places where prompt-like text could be added later:
+
+- **Word hints.** Whisper accepts a short list of expected words through the `hotwords` or
+  `initial_prompt` option of `model.transcribe(...)`. This might help with names and
+  business words such as "Maharaja Furnishing". It has not been tested here, and hints can
+  also make Whisper write words nobody said.
+- **A chat model after transcription.** To get a summary, customer details or follow-up
+  tasks from a transcript, you would send the text to a chat model. That step would have a
+  real prompt file. It does not exist yet.
+
+## Step by step: transcribe.py
+
+`process()` runs these steps for each recording.
+
+| Step | Function | What it does |
+|---|---|---|
+| 1. Read audio | `load_audio` | Uses ffmpeg to convert any format to 16 kHz sound |
+| 2. Check stereo | `one_person_per_channel` | If each person is on their own side, the side identifies the speaker and step 5 is skipped |
+| 3. Find language | `detect_language` | Listens to up to 5 parts of the call. Not clearly English or Hindi means Gujarati |
+| 4. Write words | `transcribe` | Whisper gives each word with its start and end time |
+| 5. Separate voices | `diarize`, `spectral_groups` | Works out who is speaking when |
+| 6. Join | `speaker_of` | Gives each word to whoever was speaking at that time |
+| 7. Tidy up | `fix_sentence_edges`, `join_fragments` | Fixes stray words given to the wrong person |
+| 8. Add names | `match_voices` | Uses `voices/` samples first, then typed names, then "Speaker 1" |
+| 9. Save | `process` | Writes the `.txt` and `.json` files |
+
+Steps 4 and 5 run at the same time: words on the GPU, voices on the CPU.
+
+### Step 4 in detail: writing the words
+
+- English uses Whisper large-v3. Gujarati and Hindi use indic-whisper-turbo.
+- Gujarati and Hindi are processed in 6-second blocks. Whisper stops after 224 tokens per
+  block, and Indian scripts use many tokens, so longer blocks lose speech.
+- Whisper sometimes invents text during silence ("Thank you for watching") or repeats one
+  word again and again. The code detects and removes most of this.
+
+### Step 5 in detail: separating the voices
+
+1. Find the parts of the recording that contain speech.
+2. About every 0.3 seconds, turn a 1.2-second piece of sound into a **voice fingerprint**, a
+   list of numbers that is similar for the same person.
+3. Group similar fingerprints. Each group is one person (`spectral_groups`).
+4. Smooth the result, so the speaker does not jump back and forth too quickly.
+
+## The page: server.py and index.html
+
+1. The page sends the file to `/jobs`. `do_POST` saves it in `recordings/` and starts a job.
+2. `run` processes one recording at a time, so the GPU does not run out of memory.
+3. The page asks `/jobs/<id>` for progress every 0.3 seconds and moves the animation.
+4. When the job is done, `render` in `index.html` shows the conversation.
+
+The server only accepts connections from this computer. Do not open the page with VS Code
+Live Server: it cannot process audio, and it can share this folder, including the
+recordings, on your network.
+
+## Models and where they came from
+
+| Model | Used for | Folder in `models/` | Source |
+|---|---|---|---|
+| Whisper large-v3 (2.9 GB, MIT licence) | English text, finding the language | `whisper-large-v3/` | <https://huggingface.co/Systran/faster-whisper-large-v3> |
+| indic-whisper-turbo (1.6 GB, MIT licence) | Gujarati and Hindi text | `indic-whisper-turbo/` | <https://huggingface.co/LekhNayak/indic-whisper-turbo> |
+| 3D-Speaker ERes2Net (38 MB, licence not checked) | Voice fingerprints | `speaker-embedding.onnx` | <https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models> |
+
+The ERes2Net file is called `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` on
+that page. Check its licence before commercial use. A small speech detector (Silero) comes
+inside the `faster-whisper` package.
+
+### Recreating indic-whisper-turbo
+
+This model was converted after downloading, so a plain download will not work. In a
+separate Python environment with `ctranslate2 transformers torch safetensors` installed:
+
+    ct2-transformers-converter --model <downloaded folder> \
+      --output_dir models/indic-whisper-turbo \
+      --copy_files tokenizer.json preprocessor_config.json --quantization float16
+
+### Main packages
+
+| Package | Version in use | Job |
+|---|---|---|
+| faster-whisper | 1.2.1 | Runs the Whisper models |
+| ctranslate2 | 4.9.5 | Fast engine used by faster-whisper |
+| sherpa-onnx | 2.0.4 | Runs the voice fingerprint model |
+| numpy | 2.6.0 | Calculations |
+
+ffmpeg must also be installed on the computer.
+
+## Settings you can change
+
+All of these are in `transcribe.py`, near the top unless noted.
+
+| Setting | Now | Effect |
+|---|---|---|
+| `SWITCH_COST` | 0.3 | Higher gives fewer, longer turns. At 0.6 a short "Yes, ma'am" went to the wrong person |
+| `VOICE_MATCH` | 0.4 | Higher makes matching with `voices/` stricter |
+| `REPLIES` | list of words | Short replies, such as "હા", that stay with the person who said them |
+| `WHISPER_INDIC` | model folder | The model used for Gujarati and Hindi |
+| `chunk_length` in `transcribe()` | 6 | Seconds per block for Gujarati and Hindi. Longer blocks lost speech |
+| `0.6` in `detect_language()` | 0.6 | How sure it must be before choosing English or Hindi |
+
+## Known limits
+
+- Short replies said while the other person is talking can go to the wrong person.
+- Gujarati text still has wrong or misspelled words. Check names and numbers in the audio.
+- "Not sure" for the number of people counted 3 on a 2-person call. Choose the number.
+- Stereo recordings with one person per side give the most reliable speaker labels.
+
+## Making changes safely
+
+1. Change one thing at a time.
+2. Restart `server.py` after changing a `.py` file. For `index.html`, refresh the page.
+3. Test the Gujarati, Hindi and English recordings every time. A fix for one language can
+   break another.
+4. Compare the new text in `output/` with the old text before keeping the change. Running
+   the same file again overwrites its transcript, so copy the old one first.

@@ -1,0 +1,12 @@
+# Large: see HOW_IT_WORKS.md for where to download these
+models/
+.venv/
+__pycache__/
+
+# Private: customer calls, voice samples and transcripts
+recordings/*
+voices/*
+output/*
+!recordings/.gitkeep
+!voices/.gitkeep
+!output/.gitkeep

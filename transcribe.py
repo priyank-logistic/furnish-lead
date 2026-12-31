@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent
 MODELS = ROOT / "models"
 WHISPER = MODELS / "whisper-large-v3"            # English and other languages
 WHISPER_INDIC = MODELS / "indic-whisper-turbo"  # trained on Hindi, Marathi and Gujarati
-INDIC = {"gu", "hi", "mr"}
+INDIC = {"gu": 8, "hi": 10, "mr": 8}  # language: seconds of audio per block, see transcribe()
 EMBEDDING = MODELS / "speaker-embedding.onnx"
 RATE = 16000
 THREADS = max(1, (os.cpu_count() or 2) // 2)  # physical cores
@@ -36,6 +36,8 @@ AUDIO_EXT = {".mp3", ".wav", ".m4a", ".amr", ".ogg", ".opus", ".aac", ".flac", "
 SENTENCE_END = (".", "?", "!", "\u0964")  # includes the Hindi full stop
 REPLIES = set("""હા હાં હં હમ હમમ ઓકે બરાબર બરોબર અચ્છા જી ના ઠીક છે
 हा हाँ हां हं हम हम्म ओके अच्छा जी ना नहीं ठीक है बिल्कुल सही""".split())
+ENDINGS = set("""માં માંથી ને નું ની નો ના નાં થી એ ઓ વાળો વાળી વાળું વાળા
+में को का की के से ने पर वाला वाली वाले""".split())  # may follow a word from words.txt
 SWITCH_COST = 0.3  # higher = fewer, longer turns
 VOICE_MATCH = 0.4  # minimum cosine similarity; in tests same person 0.46-0.70, different 0.20-0.24
 
@@ -109,11 +111,14 @@ def detect_language(samples, device):
 def transcribe(samples, language, device, report=lambda stage, done=0: None):
     indic = language in INDIC
     model = load_whisper(device, WHISPER_INDIC if indic else WHISPER)
-    # Whisper stops after 224 tokens per block. Indian scripts need so many tokens that
-    # 30 s blocks lose more than half the speech, so use short ones.
+    # Indian scripts need so many tokens that Whisper's limit cuts blocks short and loses speech.
+    # CTranslate2 allows only half of max_length for the text, so 880 gives 440 tokens, which
+    # with the 4 start tokens just fits the model's 448. Short blocks then stay under it.
+    if indic:
+        model.max_length = 880
     segments, _ = model.transcribe(
         samples, language=language, word_timestamps=True, vad_filter=True,
-        condition_on_previous_text=False, chunk_length=6 if indic else None,
+        condition_on_previous_text=False, chunk_length=INDIC.get(language),
         # Retrying with randomness makes the Indic model write nonsense; loops are dropped below.
         temperature=0 if indic else [0, 0.2, 0.4, 0.6, 0.8, 1.0])
     words = []
@@ -139,6 +144,27 @@ def transcribe(samples, language, device, report=lambda stage, done=0: None):
     # Shorter loops: the same word six or more times in a row is kept once.
     runs = [list(run) for _, run in itertools.groupby(words, key=lambda w: w[2].strip())]
     return [w for run in runs for w in (run[:1] if len(run) >= 6 else run)]
+
+
+def load_corrections():
+    """Read words.txt as {wrong spelling: correct word}."""
+    file, fixes = ROOT / "words.txt", {}
+    for line in file.read_text(encoding="utf-8").splitlines() if file.exists() else []:
+        right, equals, wrong = line.partition("=")
+        if equals and not line.lstrip().startswith("#"):
+            fixes.update({w.strip(): right.strip() for w in wrong.split(",") if w.strip()})
+    return fixes
+
+
+def correct_words(words, fixes):
+    """Replace listed misspellings, keeping punctuation and endings such as "માં"."""
+    def fix(text):
+        core = text.strip(" .,?!\u0964")
+        for cut in range(len(core), 0, -1):
+            if core[:cut] in fixes and (cut == len(core) or core[cut:] in ENDINGS):
+                return text.replace(core, fixes[core[:cut]] + core[cut:], 1)
+        return text
+    return [(start, end, fix(text), *rest) for start, end, text, *rest in words]
 
 
 def fix_sentence_edges(words):
@@ -346,6 +372,8 @@ def process(path, args, report=lambda stage, done=0: None):
                  for spk in {t[2] for t in turns}}
 
     words.sort(key=lambda w: w[0])
+    if language in INDIC:
+        words = correct_words(words, load_corrections())
     names = match_voices(clips)
     spare = [n for n in args.names if n not in names.values()]
     for spk in dict.fromkeys(w[3] for w in words):

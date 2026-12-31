@@ -22,6 +22,7 @@ Two things happen to each recording, and then they are joined:
 | `transcribe.py` | The main program. Also works alone from the terminal |
 | `server.py` | Small local web server for the test page, on port 8200 |
 | `index.html` | The test page: upload form, animation and result |
+| `words.txt` | Business words that are often misspelled, and their correct form. Edit this freely |
 | `requirements.txt` | Python packages needed |
 | `models/` | The AI models (about 4.5 GB) |
 | `recordings/` | Call recordings, including uploads from the page |
@@ -38,12 +39,11 @@ fingerprint out. They do not follow instructions.
 What controls the result instead is the **settings** in `transcribe.py`. See
 "Settings you can change" below.
 
-Two places where prompt-like text could be added later:
+Two places where prompt-like text could be used:
 
-- **Word hints.** Whisper accepts a short list of expected words through the `hotwords` or
-  `initial_prompt` option of `model.transcribe(...)`. This might help with names and
-  business words such as "Maharaja Furnishing". It has not been tested here, and hints can
-  also make Whisper write words nobody said.
+- **Word hints.** Whisper accepts a list of expected words (`hotwords`). This was tested on a
+  Gujarati call and made it worse: 14 words overflowed the space for hints and damaged the
+  start of many lines. `words.txt` does this job instead, after transcription.
 - **A chat model after transcription.** To get a summary, customer details or follow-up
   tasks from a transcript, you would send the text to a chat model. That step would have a
   real prompt file. It does not exist yet.
@@ -61,16 +61,18 @@ Two places where prompt-like text could be added later:
 | 5. Separate voices | `diarize`, `spectral_groups` | Works out who is speaking when |
 | 6. Join | `speaker_of` | Gives each word to whoever was speaking at that time |
 | 7. Tidy up | `fix_sentence_edges`, `join_fragments` | Fixes stray words given to the wrong person |
-| 8. Add names | `match_voices` | Uses `voices/` samples first, then typed names, then "Speaker 1" |
-| 9. Save | `process` | Writes the `.txt` and `.json` files |
+| 8. Correct words | `correct_words` | Gujarati and Hindi only: fixes misspellings listed in `words.txt` |
+| 9. Add names | `match_voices` | Uses `voices/` samples first, then typed names, then "Speaker 1" |
+| 10. Save | `process` | Writes the `.txt` and `.json` files |
 
 Steps 4 and 5 run at the same time: words on the GPU, voices on the CPU.
 
 ### Step 4 in detail: writing the words
 
 - English uses Whisper large-v3. Gujarati and Hindi use indic-whisper-turbo.
-- Gujarati and Hindi are processed in 6-second blocks. Whisper stops after 224 tokens per
-  block, and Indian scripts use many tokens, so longer blocks lose speech.
+- Gujarati is processed in 8-second blocks and Hindi in 10-second blocks. Indian scripts use
+  many tokens, and Whisper can write only about 440 per block, so long blocks lose speech.
+  `max_length = 880` is what allows 440; the default allows only 224.
 - Whisper sometimes invents text during silence ("Thank you for watching") or repeats one
   word again and again. The code detects and removes most of this.
 
@@ -135,8 +137,22 @@ All of these are in `transcribe.py`, near the top unless noted.
 | `VOICE_MATCH` | 0.4 | Higher makes matching with `voices/` stricter |
 | `REPLIES` | list of words | Short replies, such as "હા", that stay with the person who said them |
 | `WHISPER_INDIC` | model folder | The model used for Gujarati and Hindi |
-| `chunk_length` in `transcribe()` | 6 | Seconds per block for Gujarati and Hindi. Longer blocks lost speech |
+| `INDIC` | gu 8, hi 10 | Seconds per block for each language. See the test results below |
 | `0.6` in `detect_language()` | 0.6 | How sure it must be before choosing English or Hindi |
+
+## Test results for Gujarati and Hindi
+
+Measured on 40 clips per language from the public FLEURS dataset, changed to sound like a
+phone call. These clips were not used to choose the settings. Lower is better.
+
+| Wrong words / wrong letters | 6 s blocks, 224 tokens | Current settings |
+|---|---|---|
+| Gujarati | 39.1% / 14.3% | 37.3% / 12.8% |
+| Hindi | 33.5% / 18.4% | 29.0% / 15.8% |
+
+A word counts as wrong even for a small spelling difference. Real calls can score differently.
+Tried and rejected because they were worse: cutting blocks at pauses, word hints, and a
+repetition penalty. Higher precision (`float16`) and a wider search made little difference.
 
 ## Known limits
 

@@ -3,3 +3,6 @@ sherpa-onnx
 numpy
 nvidia-cublas-cu12
 nvidia-cudnn-cu12==9.*
+fastapi
+uvicorn
+python-multipart

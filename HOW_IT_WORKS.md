@@ -20,7 +20,9 @@ Two things happen to each recording, and then they are joined:
 | Path | What it is |
 |---|---|
 | `transcribe.py` | The main program. Also works alone from the terminal |
-| `server.py` | Small local web server for the test page, on port 8200 |
+| `summarize.py` | Writes the call summary with a local reasoning model |
+| `prompts/summary.txt` | The instructions for the summary. Edit this freely |
+| `server.py` | The API and the test page, on port 8200 |
 | `index.html` | The test page: upload form, animation and result |
 | `words.txt` | Business words that are often misspelled, and their correct form. Edit this freely |
 | `requirements.txt` | Python packages needed |
@@ -30,23 +32,27 @@ Two things happen to each recording, and then they are joined:
 | `output/` | Finished transcripts |
 | `.venv/` | Installed Python packages |
 
-## Is there a prompt file?
+## The prompt file
 
-No, and none is needed. Prompts are written instructions for chat models such as ChatGPT
-or Claude. The models here are different: they take sound in and give text or a voice
-fingerprint out. They do not follow instructions.
+`prompts/summary.txt` holds the instructions for the **summary**. Edit it to change what the
+summary contains; the next summary uses it, with no restart. Keep `{language}` and
+`{transcript}`, which the program fills in. To add a new section, also change `SHAPE` in
+`summarize.py` and `showSummary` in `index.html`.
 
-What controls the result instead is the **settings** in `transcribe.py`. See
-"Settings you can change" below.
+The speech models have no prompt. They turn sound into text or a voice fingerprint and do not
+follow instructions. They are controlled by the settings below and by `words.txt`. Whisper's
+own word hints (`hotwords`) were tested on a Gujarati call and made it worse.
 
-Two places where prompt-like text could be used:
+## Summaries: summarize.py
 
-- **Word hints.** Whisper accepts a list of expected words (`hotwords`). This was tested on a
-  Gujarati call and made it worse: 14 words overflowed the space for hints and damaged the
-  start of many lines. `words.txt` does this job instead, after transcription.
-- **A chat model after transcription.** To get a summary, customer details or follow-up
-  tasks from a transcript, you would send the text to a chat model. That step would have a
-  real prompt file. It does not exist yet.
+1. The page sends the transcript's job id and the chosen language to `/api/summarize`.
+2. `summarize` puts the transcript into the prompt and sends it to `gemma4:12b`, a reasoning
+   model running in Ollama on this computer. The call text does not leave the computer.
+3. The model must answer in a fixed form (`SHAPE`): summary, requests, next steps, unclear.
+4. The result is shown on the page and saved as `output/<recording>.summary.json`.
+
+Mistakes in the transcript can carry over into the summary. Very long calls are refused,
+because they would not fit on the GPU. To use another Ollama model, change `MODEL`.
 
 ## Step by step: transcribe.py
 
@@ -84,12 +90,22 @@ Steps 4 and 5 run at the same time: words on the GPU, voices on the CPU.
 3. Group similar fingerprints. Each group is one person (`spectral_groups`).
 4. Smooth the result, so the speaker does not jump back and forth too quickly.
 
-## The page: server.py and index.html
+## The API and page: server.py and index.html
 
-1. The page sends the file to `/jobs`. `do_POST` saves it in `recordings/` and starts a job.
-2. `run` processes one recording at a time, so the GPU does not run out of memory.
-3. The page asks `/jobs/<id>` for progress every 0.3 seconds and moves the animation.
+| Address | What it does |
+|---|---|
+| `POST /api/transcribe` | Send a recording, get a `job_id` |
+| `POST /api/summarize` | Send a transcription `job_id`, or the conversation as `lines`, get a new `job_id` |
+| `GET /api/jobs/{job_id}` | Check a job. `status` is `queued`, `processing`, `done` or `error` |
+| `/docs` | Try all of these in the browser |
+
+1. `transcribe_call` saves the recording in `recordings/` and starts a job.
+2. `start` runs one job at a time, so the GPU does not run out of memory.
+3. The page checks the job every 0.3 seconds and moves the animation.
 4. When the job is done, `render` in `index.html` shows the conversation.
+
+Jobs are kept in memory, so a `job_id` stops working when the server restarts. The saved files
+in `output/` stay. See [README.md](README.md) for examples.
 
 The server only accepts connections from this computer. Do not open the page with VS Code
 Live Server: it cannot process audio, and it can share this folder, including the
@@ -102,6 +118,7 @@ recordings, on your network.
 | Whisper large-v3 (2.9 GB, MIT licence) | English text, finding the language | `whisper-large-v3/` | <https://huggingface.co/Systran/faster-whisper-large-v3> |
 | indic-whisper-turbo (1.6 GB, MIT licence) | Gujarati and Hindi text | `indic-whisper-turbo/` | <https://huggingface.co/LekhNayak/indic-whisper-turbo> |
 | 3D-Speaker ERes2Net (38 MB, licence not checked) | Voice fingerprints | `speaker-embedding.onnx` | <https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models> |
+| gemma4:12b (8 GB, licence not checked) | Call summaries | in Ollama, not `models/` | `ollama pull gemma4:12b` |
 
 The ERes2Net file is called `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` on
 that page. Check its licence before commercial use. A small speech detector (Silero) comes

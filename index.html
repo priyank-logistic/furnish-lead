@@ -61,6 +61,17 @@ audio { width: 100%; margin-top: 14px; }
 .who { font-weight: 700; color: var(--c); }
 .time { min-height: 28px; padding: 0 8px; margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--soft); background: none; font-variant-numeric: tabular-nums; }
 .text { overflow-wrap: anywhere; }
+#summary { background: var(--card); border-radius: 12px; padding: 20px 22px; margin-bottom: 26px; }
+#summary h3 { font-size: 17px; margin: 0; }
+#summary h4 { font-size: 15px; margin: 18px 0 4px; }
+#summary ul { margin: 0; padding-left: 20px; }
+#summary li { margin: 4px 0; overflow-wrap: anywhere; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ask h3 { flex: 1 1 160px; }
+.ask select { height: 42px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+#brief { margin-top: 14px; }
+#brief.busy { display: flex; align-items: center; gap: 12px; color: var(--soft); }
+#brief.busy::before { content: ""; flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin .9s linear infinite; }
 @media (max-width: 480px) { .options fieldset { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 </style>
@@ -104,6 +115,15 @@ audio { width: 100%; margin-top: 14px; }
     <button id="download">Download text</button>
     <button id="again">Transcribe another</button>
   </div>
+  <div id="summary">
+    <div class="ask">
+      <h3>Summary</h3>
+      <select id="inLanguage" aria-label="Summary language"><option>English</option><option>Gujarati</option><option>Hindi</option></select>
+      <button class="main" id="summarize">Summarise call</button>
+    </div>
+    <div id="brief" role="status" hidden></div>
+    <p class="error" id="briefError" role="alert" hidden></p>
+  </div>
   <div id="lines"></div>
 </section>
 </main>
@@ -119,7 +139,7 @@ const STEPS = [["starting", "Read the recording"], ["language", "Find the langua
   ["text", "Write down the words"], ["speakers", "Separate the speakers"]];
 const BARS = 72;
 const LANGUAGES = { gu: "Gujarati", hi: "Hindi", en: "English" };
-let file, url, lines = [];
+let file, url, lines = [], jobId, brief = "";
 
 for (let i = 0; i < BARS; i++) {
   const bar = document.createElement("i");
@@ -210,7 +230,7 @@ async function call(path, init) {
   let body;
   try { body = await response.json(); }
   catch { throw new Error(`The server sent an unexpected reply. Open this page at ${HOME}`); }
-  if (!response.ok) throw new Error(body.error);
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "The server did not accept this request.");
   return body;
 }
 
@@ -235,14 +255,19 @@ $("form").onsubmit = async e => {
   const began = Date.now();
   const timer = setInterval(() => $("elapsed").textContent = clock((Date.now() - began) / 1000), 1000);
   try {
-    const options = { filename: file.name, language: $("language").value, speakers: +$("speakers").value, names: ordered };
-    const { id } = await call("/jobs", { method: "POST", body: file, headers: { "X-Options": encodeURIComponent(JSON.stringify(options)) } });
+    const form = new FormData();
+    form.append("file", file);
+    form.append("language", $("language").value || "auto");
+    form.append("speakers", $("speakers").value);
+    form.append("names", ordered.map(n => n.replaceAll(",", " ")).join(","));
+    const { job_id: id } = await call("/api/transcribe", { method: "POST", body: form });
     let job;
-    while ((job = await call(`/jobs/${id}`)).stage !== "done") {
-      if (job.stage === "error") throw new Error(job.error);
-      progress(job.stage, job.done);
+    while ((job = await call(`/api/jobs/${id}`)).status !== "done") {
+      if (job.status === "error") throw new Error(job.error);
+      progress(job.stage, job.progress);
       await new Promise(r => setTimeout(r, 300));
     }
+    jobId = id;
     render(job.result, (Date.now() - began) / 1000);
   } catch (err) {
     $("error").textContent = err.message;
@@ -269,7 +294,10 @@ function render(result, seconds) {
     return row;
   }));
   if (!lines.length) $("lines").textContent = "No speech was found in this recording.";
-  $("copy").disabled = $("download").disabled = !lines.length;
+  brief = "";
+  $("brief").hidden = $("briefError").hidden = true;
+  $("summarize").textContent = "Summarise call";
+  $("summarize").disabled = $("copy").disabled = $("download").disabled = !lines.length;
   show("result");
 }
 
@@ -277,7 +305,48 @@ $("audio").ontimeupdate = () => {
   const t = $("audio").currentTime;
   [...$("lines").children].forEach((row, i) => row.classList.toggle("now", !$("audio").paused && t >= lines[i]?.start && t <= lines[i]?.end));
 };
-const plain = () => lines.map(l => `[${clock(l.start)}] ${l.speaker}: ${l.text}`).join("\n");
+const plain = () => brief + lines.map(l => `[${clock(l.start)}] ${l.speaker}: ${l.text}`).join("\n");
+
+$("summarize").onclick = async () => {
+  const mine = jobId, box = $("brief");
+  $("summarize").disabled = true;
+  $("briefError").hidden = true;
+  box.className = "busy";
+  box.textContent = "Reading the call and writing the summary";
+  box.hidden = false;
+  try {
+    const { job_id: id } = await call("/api/summarize", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_id: mine, language: $("inLanguage").value }) });
+    let job;
+    while ((job = await call(`/api/jobs/${id}`)).status !== "done") {
+      if (job.status === "error") throw new Error(job.error);
+      await new Promise(r => setTimeout(r, 500));
+    }
+    if (mine === jobId) showSummary(job.result);
+  } catch (err) {
+    if (mine !== jobId) return;
+    box.hidden = true;
+    $("briefError").textContent = err.message;
+    $("briefError").hidden = false;
+  } finally { if (mine === jobId) $("summarize").disabled = false; }
+};
+
+function showSummary(s) {
+  const parts = [["Requests and questions", s.requests.map(r => `${r.who}: ${r.what}`)],
+    ["Next steps", s.next_steps.map(n => `${n.who}: ${n.what}${n.when ? ` (${n.when})` : ""}`)],
+    ["Check in the recording", s.unclear]].filter(([, items]) => items.length);
+  const text = document.createElement("p");
+  text.textContent = s.summary;
+  $("brief").className = "";
+  $("brief").replaceChildren(text, ...parts.flatMap(([title, items]) => {
+    const head = document.createElement("h4"), list = document.createElement("ul");
+    head.textContent = title;
+    list.append(...items.map(x => Object.assign(document.createElement("li"), { textContent: x })));
+    return [head, list];
+  }));
+  $("summarize").textContent = "Summarise again";
+  brief = ["SUMMARY", s.summary, ...parts.flatMap(([title, items]) => ["", title, ...items.map(x => `- ${x}`)]), "", "TRANSCRIPT", ""].join("\n");
+}
 $("copy").onclick = async () => {
   await navigator.clipboard.writeText(plain());
   $("copy").textContent = "Copied";
@@ -289,7 +358,7 @@ $("download").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 };
 $("again").onclick = () => {
-  $("audio").pause(); file = null; $("form").reset(); typed.length = 0; people(); $("start").disabled = true;
+  $("audio").pause(); file = null; jobId = null; $("form").reset(); typed.length = 0; people(); $("start").disabled = true;
   $("picked").textContent = "Choose a recording or drop it here";
   $("detail").textContent = "MP3, WAV, M4A, AMR, OGG and other audio files";
   show("form");

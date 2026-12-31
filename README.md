@@ -14,7 +14,26 @@ To understand or change the code, read [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
     .venv/bin/python server.py
 
 Open http://localhost:8200, upload a recording and read the result. Uploads are kept
-in `recordings/` and transcripts in `output/`. Press Ctrl+C to stop it and free the GPU.
+in `recordings/` and transcripts in `output/`. **Summarise call** needs Ollama with the
+`gemma4:12b` model. Press Ctrl+C to stop it and free the GPU.
+
+## API
+
+Start `server.py`, then try it in the browser at http://localhost:8200/docs, or from code:
+
+    # 1. send a recording; add ?wait=true to get the result in one request
+    curl -F "file=@recordings/call.mp3" -F "language=auto" -F "speakers=2" \
+         -F "names=Henil,Priyank" http://localhost:8200/api/transcribe
+
+    # 2. ask until status is "done"
+    curl http://localhost:8200/api/jobs/JOB_ID
+
+    # 3. summarise it, in English, Gujarati or Hindi
+    curl -H "Content-Type: application/json" -d '{"job_id": "JOB_ID", "language": "English"}' \
+         "http://localhost:8200/api/summarize?wait=true"
+
+The API only answers programs on this computer and has no login. Add a login before opening
+it to other computers.
 
 ## Use from the terminal
 

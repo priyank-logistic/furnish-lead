@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call transcripts</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark;
+  --bg: light-dark(#f3f5f4, #141918); --card: light-dark(#fff, #1d2423); --ink: light-dark(#17211f, #e6ecea);
+  --soft: light-dark(#5a6865, #9aa9a5); --line: light-dark(#d5dcda, #35403d); --accent: light-dark(#0b6b5b, #5cc9b3);
+  --on-accent: light-dark(#fff, #0c1f1b); --bad: light-dark(#a92c1c, #ff9d8c);
+  --s0: light-dark(#0b6b5b, #5cc9b3); --s1: light-dark(#a04a10, #f0a56b); --s2: light-dark(#5a45a8, #b5a5f5); --s3: light-dark(#8a2c5e, #f09ac4); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, "Noto Sans", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; }
+p { margin: 0; } .soft { color: var(--soft); }
+header { margin-bottom: 24px; }
+.drop { display: block; border: 2px dashed var(--line); border-radius: 12px; background: var(--card); padding: 40px 20px; text-align: center; cursor: pointer; overflow-wrap: anywhere; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); }
+.drop strong { display: block; font-size: 18px; }
+.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 18px 0; }
+.options fieldset { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.options legend { padding: 0; margin-bottom: 6px; font-size: 14px; color: var(--soft); }
+.options .person { color: var(--c); font-weight: 600; }
+.options label { font-size: 14px; color: var(--soft); }
+.options input, .options select { display: block; width: 100%; height: 42px; margin-top: 4px; padding: 0 10px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+button { font: inherit; font-weight: 600; min-height: 42px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.error { color: var(--bad); margin-top: 14px; }
+#working { background: var(--card); border-radius: 12px; padding: 28px clamp(18px, 5vw, 36px) 30px; }
+#working h2 { font-size: 18px; margin: 0; overflow-wrap: anywhere; }
+.wave { display: flex; align-items: center; gap: clamp(1px, .4vw, 3px); height: 128px; margin: 20px 0 10px; }
+.wave i { flex: 1; min-width: 0; height: calc(var(--h) * 100%); border-radius: 99px; background: var(--line); transition: height .6s cubic-bezier(.2, .8, .2, 1), background-color .5s;
+  animation: ripple 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * 45ms - 4s); }
+.wave i.heard { background: var(--accent); }
+.wave i.head { background: var(--s1); }
+@keyframes ripple { 0%, 60%, 100% { transform: scaleY(1); } 25% { transform: scaleY(1.28); } }
+.figures { display: flex; justify-content: space-between; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.steps { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 10px; }
+.steps li { display: flex; align-items: center; gap: 12px; color: var(--soft); transition: color .3s; }
+.steps li::before { content: ""; flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); }
+.steps .active { color: var(--ink); font-weight: 600; }
+.steps .active::before { border-color: var(--accent); border-right-color: transparent; animation: spin .9s linear infinite; }
+.steps .finished { color: var(--ink); }
+.steps .finished::before { content: "\2713"; display: grid; place-items: center; font-size: 13px; font-weight: 700; line-height: 1; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+@keyframes spin { to { transform: rotate(1turn); } }
+.quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#result { animation: arrive .35s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0 22px; }
+#result h2 { font-size: 20px; margin: 0; overflow-wrap: anywhere; }
+audio { width: 100%; margin-top: 14px; }
+.line { border-left: 4px solid var(--c); padding: 2px 0 2px 14px; margin-bottom: 18px; }
+.line.now { background: color-mix(in srgb, var(--c) 12%, transparent); }
+.who { font-weight: 700; color: var(--c); }
+.time { min-height: 28px; padding: 0 8px; margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--soft); background: none; font-variant-numeric: tabular-nums; }
+.text { overflow-wrap: anywhere; }
+@media (max-width: 480px) { .options fieldset { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Call transcripts</h1>
+  <p class="soft">Upload a call recording to see who said what. It is processed on this computer only.</p>
+</header>
+
+<form id="form">
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="audio/*,video/mp4,video/webm,.amr,.3gp,.opus,.m4a">
+    <strong id="picked">Choose a recording or drop it here</strong>
+    <span class="soft" id="detail">MP3, WAV, M4A, AMR, OGG and other audio files</span>
+  </label>
+  <div class="options">
+    <label>Language<select id="language"><option value="">Detect</option><option value="gu">Gujarati</option><option value="hi">Hindi</option><option value="en">English</option></select></label>
+    <label>People on the call<select id="speakers"><option>1</option><option selected>2</option><option>3</option><option>4</option><option value="0">Not sure</option></select></label>
+    <fieldset id="people"><legend>Names (optional). Person 1 is whoever speaks first.</legend></fieldset>
+  </div>
+  <button class="main" id="start" disabled>Transcribe</button>
+  <p class="error" id="error" role="alert" hidden></p>
+</form>
+
+<section id="working" hidden>
+  <h2 id="name"></h2>
+  <div class="wave" id="wave" aria-hidden="true"></div>
+  <div class="figures"><span id="percent"></span><span id="elapsed"></span></div>
+  <ol class="steps" id="steps"></ol>
+  <p class="quiet" id="stage" role="status"></p>
+</section>
+
+<section id="result" hidden>
+  <h2 id="title"></h2>
+  <p class="soft" id="about"></p>
+  <audio id="audio" controls></audio>
+  <div class="bar">
+    <button id="copy">Copy text</button>
+    <button id="download">Download text</button>
+    <button id="again">Transcribe another</button>
+  </div>
+  <div id="lines"></div>
+</section>
+</main>
+
+<script>
+// Only server.py can process audio. If this page was opened another way (VS Code Live Server,
+// or as a file), move to the address server.py uses.
+const HOME = "http://localhost:8200/";
+if (location.port !== "8200") location.replace(HOME);
+
+const $ = id => document.getElementById(id);
+const STEPS = [["starting", "Read the recording"], ["language", "Find the language"],
+  ["text", "Write down the words"], ["speakers", "Separate the speakers"]];
+const BARS = 72;
+const LANGUAGES = { gu: "Gujarati", hi: "Hindi", en: "English" };
+let file, url, lines = [];
+
+for (let i = 0; i < BARS; i++) {
+  const bar = document.createElement("i");
+  bar.style.setProperty("--i", i);
+  $("wave").append(bar);
+}
+for (const [, label] of STEPS) {
+  const item = document.createElement("li");
+  item.textContent = label;
+  $("steps").append(item);
+}
+
+// One name box per person; what was typed is kept when the number changes.
+const typed = [];
+function people() {
+  const count = +$("speakers").value;
+  $("people").hidden = !count;
+  $("people").querySelectorAll("label").forEach(x => x.remove());
+  for (let i = 0; i < count; i++) {
+    const label = document.createElement("label"), input = document.createElement("input");
+    label.className = "person";
+    label.style.setProperty("--c", `var(--s${i % 4})`);
+    input.placeholder = `Name of person ${i + 1}`;
+    input.autocomplete = "off";
+    input.maxLength = 60;
+    input.value = typed[i] || "";
+    input.oninput = () => { typed[i] = input.value; $("error").hidden = true; };
+    label.append(`Person ${i + 1}`, input);
+    $("people").append(label);
+  }
+}
+$("speakers").onchange = people;
+people();
+
+function setWave(levels) {
+  [...$("wave").children].forEach((bar, i) => bar.style.setProperty("--h", (0.06 + 0.7 * levels[i]).toFixed(3)));
+}
+// Draw the real shape of the recording. Formats the browser cannot read keep the plain shape.
+async function drawWave(f) {
+  setWave(Array.from({ length: BARS }, (_, i) => 0.25 + 0.2 * Math.sin(i * 0.55) * Math.sin(i * 0.17)));
+  if (f.size > 60 * 1048576) return;
+  try {
+    const audio = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await f.arrayBuffer());
+    const data = audio.getChannelData(0), size = Math.floor(data.length / BARS);
+    const levels = Array.from({ length: BARS }, (_, i) => {
+      let sum = 0;
+      for (let k = i * size; k < (i + 1) * size; k++) sum += data[k] * data[k];
+      return Math.sqrt(sum / size);
+    });
+    const top = Math.max(...levels);
+    if (top > 0 && f === file) setWave(levels.map(x => x / top));
+  } catch { /* keep the plain shape */ }
+}
+
+function progress(stage, done = 0) {
+  const now = STEPS.findIndex(([key]) => key === stage);
+  [...$("steps").children].forEach((item, i) => item.className = i < now ? "finished" : i === now ? "active" : "");
+  const part = stage === "speakers" ? 1 : stage === "text" ? done : 0, head = Math.floor(part * BARS);
+  [...$("wave").children].forEach((bar, i) => bar.className = i < head ? "heard" : i === head && part > 0 ? "head" : "");
+  $("percent").textContent = stage === "waiting" ? "Waiting for another recording to finish"
+    : stage === "uploading" ? "Uploading" : part ? `${Math.round(part * 100)}% written` : "Getting ready";
+  const spoken = now < 0 ? $("percent").textContent : STEPS[now][1];
+  if ($("stage").textContent !== spoken) $("stage").textContent = spoken;
+}
+
+const show = id => ["form", "working", "result"].forEach(x => $(x).hidden = x !== id);
+const clock = s => [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":").replace(/^00:/, "");
+
+function pick(f) {
+  if (!f) return;
+  file = f;
+  $("picked").textContent = f.name;
+  $("detail").textContent = `${(f.size / 1048576).toFixed(1)} MB. Click to choose a different file.`;
+  $("start").disabled = false;
+  $("error").hidden = true;
+}
+$("file").onchange = e => pick(e.target.files[0]);
+for (const type of ["dragover", "dragleave", "drop"]) addEventListener(type, e => {
+  e.preventDefault();
+  $("drop").classList.toggle("over", type === "dragover");
+  if (type === "drop" && !$("form").hidden) pick(e.dataTransfer.files[0]);
+});
+
+async function call(path, init) {
+  let response;
+  try { response = await fetch(path, init); }
+  catch { throw new Error("Cannot reach the server. Check that server.py is still running."); }
+  let body;
+  try { body = await response.json(); }
+  catch { throw new Error(`The server sent an unexpected reply. Open this page at ${HOME}`); }
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  if (!file) return;
+  const names = typed.slice(0, +$("speakers").value).map(n => (n || "").trim());
+  const given = names.filter(Boolean);
+  if (new Set(given).size < given.length) {
+    $("error").textContent = "Two people have the same name. Give each person a different one.";
+    $("error").hidden = false;
+    return;
+  }
+  // Fill any gap so that a name typed for person 2 is not given to person 1.
+  const ordered = given.length ? Array.from(names, (n, i) => n || `Speaker ${i + 1}`) : [];
+  $("error").hidden = true;
+  $("name").textContent = file.name;
+  $("elapsed").textContent = "00:00";
+  progress("uploading");
+  drawWave(file);
+  show("working");
+  const began = Date.now();
+  const timer = setInterval(() => $("elapsed").textContent = clock((Date.now() - began) / 1000), 1000);
+  try {
+    const options = { filename: file.name, language: $("language").value, speakers: +$("speakers").value, names: ordered };
+    const { id } = await call("/jobs", { method: "POST", body: file, headers: { "X-Options": encodeURIComponent(JSON.stringify(options)) } });
+    let job;
+    while ((job = await call(`/jobs/${id}`)).stage !== "done") {
+      if (job.stage === "error") throw new Error(job.error);
+      progress(job.stage, job.done);
+      await new Promise(r => setTimeout(r, 300));
+    }
+    render(job.result, (Date.now() - began) / 1000);
+  } catch (err) {
+    $("error").textContent = err.message;
+    $("error").hidden = false;
+    show("form");
+  } finally { clearInterval(timer); }
+};
+
+function render(result, seconds) {
+  lines = result.lines;
+  const people = [...new Set(lines.map(l => l.speaker))];
+  $("title").textContent = file.name;
+  $("about").textContent = `${LANGUAGES[result.language] || result.language}, ${people.length} ${people.length === 1 ? "speaker" : "speakers"}, done in ${clock(seconds)}`;
+  if (url) URL.revokeObjectURL(url);
+  $("audio").src = url = URL.createObjectURL(file);
+  $("lines").replaceChildren(...lines.map(l => {
+    const row = document.createElement("div"), who = document.createElement("span"), time = document.createElement("button"), text = document.createElement("p");
+    row.className = "line"; row.style.setProperty("--c", `var(--s${people.indexOf(l.speaker) % 4})`);
+    who.className = "who"; who.textContent = l.speaker;
+    time.className = "time"; time.textContent = clock(l.start); time.title = "Play from here";
+    time.onclick = () => { $("audio").currentTime = l.start; $("audio").play(); };
+    text.className = "text"; text.textContent = l.text;
+    row.append(who, time, text);
+    return row;
+  }));
+  if (!lines.length) $("lines").textContent = "No speech was found in this recording.";
+  $("copy").disabled = $("download").disabled = !lines.length;
+  show("result");
+}
+
+$("audio").ontimeupdate = () => {
+  const t = $("audio").currentTime;
+  [...$("lines").children].forEach((row, i) => row.classList.toggle("now", !$("audio").paused && t >= lines[i]?.start && t <= lines[i]?.end));
+};
+const plain = () => lines.map(l => `[${clock(l.start)}] ${l.speaker}: ${l.text}`).join("\n");
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText(plain());
+  $("copy").textContent = "Copied";
+  setTimeout(() => $("copy").textContent = "Copy text", 1500);
+};
+$("download").onclick = () => {
+  const a = document.createElement("a"), href = URL.createObjectURL(new Blob([plain()], { type: "text/plain" }));
+  a.href = href; a.download = file.name.replace(/\.[^.]+$/, "") + ".txt"; a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+};
+$("again").onclick = () => {
+  $("audio").pause(); file = null; $("form").reset(); typed.length = 0; people(); $("start").disabled = true;
+  $("picked").textContent = "Choose a recording or drop it here";
+  $("detail").textContent = "MP3, WAV, M4A, AMR, OGG and other audio files";
+  show("form");
+};
+</script>
+</body>
+</html>

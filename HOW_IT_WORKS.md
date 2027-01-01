@@ -20,8 +20,12 @@ Two things happen to each recording, and then they are joined:
 | Path | What it is |
 |---|---|
 | `transcribe.py` | The main program. Also works alone from the terminal |
-| `summarize.py` | Writes the call summary with a local reasoning model |
+| `summarize.py` | Writes the summaries with a local model |
 | `prompts/summary.txt` | The instructions for the summary. Edit this freely |
+| `prompts/main_summary.txt` | The instructions for the main summary of all calls. Edit this freely |
+| `API.md` | How to use the API from a frontend on another computer |
+| `TRANSCRIPTION_RND.md` | Research on other speech-to-text models |
+| `api_key.txt` | The key other computers must send. Created by the server, never commit it |
 | `server.py` | The API and the test page, on port 8200 |
 | `index.html` | The test page: upload form, animation and result |
 | `words.txt` | Business words that are often misspelled, and their correct form. Edit this freely |
@@ -46,10 +50,14 @@ own word hints (`hotwords`) were tested on a Gujarati call and made it worse.
 ## Summaries: summarize.py
 
 1. The page sends the transcript's job id and the chosen language to `/api/summarize`.
-2. `summarize` puts the transcript into the prompt and sends it to `gemma4:12b`, a reasoning
+2. `summarize` puts the transcript into the prompt and sends it to `gemma4:12b`, a
    model running in Ollama on this computer. The call text does not leave the computer.
 3. The model must answer in a fixed form (`SHAPE`): summary, requests, next steps, unclear.
 4. The result is shown on the page and saved as `output/<recording>.summary.json`.
+
+The model's `think` option is off in `summarize.py`. With it on, the summary of an 8-minute
+call took about 4 minutes instead of 42 seconds, and was similar. ComfyUI also slows summaries:
+when it holds most of the GPU memory, the model runs mostly on the CPU.
 
 Mistakes in the transcript can carry over into the summary. Very long calls are refused,
 because they would not fit on the GPU. To use another Ollama model, change `MODEL`.
@@ -71,8 +79,9 @@ because they would not fit on the GPU. To use another Ollama model, change `MODE
 | 9. Add names | `match_voices` | Uses `voices/` samples first, then typed names, then "Speaker 1" |
 | 10. Save | `process` | Writes the `.txt` and `.json` files |
 
-Steps 4 and 5 run at the same time, both on the GPU. If the GPU is full or missing, step 5 uses
-the CPU instead: the result is the same, but slower. Finding speech and preparing the sound
+Steps 4 and 5 run at the same time, both on the GPU. If the GPU is full or missing, they use
+the CPU instead, which is slower. Only one Whisper model is loaded at a time, and it is
+removed before the summary, because the summary model needs the memory. Finding speech and preparing the sound
 are small jobs that always use the CPU.
 
 ### Step 4 in detail: writing the words
@@ -96,6 +105,8 @@ are small jobs that always use the CPU.
 
 | Address | What it does |
 |---|---|
+| `POST /api/call` | Send a recording, `call_id` and two names, get the transcript and summary together |
+| `POST /api/main-summary` | Send the summaries of several calls, get requirement, quote, status and next |
 | `POST /api/transcribe` | Send a recording, get a `job_id` |
 | `POST /api/summarize` | Send a transcription `job_id`, or the conversation as `lines`, get a new `job_id` |
 | `GET /api/jobs/{job_id}` | Check a job. `status` is `queued`, `processing`, `done` or `error` |
@@ -109,7 +120,8 @@ are small jobs that always use the CPU.
 Jobs are kept in memory, so a `job_id` stops working when the server restarts. The saved files
 in `output/` stay. See [README.md](README.md) for examples.
 
-The server only accepts connections from this computer. Do not open the page with VS Code
+The page works only on this computer. Other computers can use the API with the key in
+`api_key.txt`; `check_access` in `server.py` checks it. Do not open the page with VS Code
 Live Server: it cannot process audio, and it can share this folder, including the
 recordings, on your network.
 

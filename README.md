@@ -41,8 +41,16 @@ Start `server.py`, then try it in the browser at http://localhost:8200/docs, or 
     curl -H "Content-Type: application/json" -d '{"job_id": "JOB_ID", "language": "English"}' \
          "http://localhost:8200/api/summarize?wait=true"
 
-The API only answers programs on this computer and has no login. Add a login before opening
-it to other computers.
+These three are used by the test page. For a frontend, use `/api/call` and
+`/api/main-summary`, described in [API.md](API.md).
+
+Programs on this computer need no key. Other computers on the network must send the key in
+`api_key.txt`, which is created the first time the server starts. To change the key, delete
+that file and restart. The firewall must also allow port 8200:
+
+    sudo ufw allow from 192.168.0.0/24 to any port 8200 proto tcp
+
+Do not open this port to the internet: the connection is not encrypted.
 
 ## Use from the terminal
 

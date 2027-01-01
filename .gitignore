@@ -10,3 +10,6 @@ output/*
 !recordings/.gitkeep
 !voices/.gitkeep
 !output/.gitkeep
+
+# Secret: the key other computers use
+api_key.txt

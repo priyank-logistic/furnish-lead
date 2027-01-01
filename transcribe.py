@@ -110,6 +110,18 @@ def detect_language(samples, device):
 
 
 def transcribe(samples, language, device, report=lambda stage, done=0: None):
+    """Return the words as (start, end, text). Uses the CPU if the GPU runs out of memory."""
+    try:
+        return write_words(samples, language, device, report)
+    except RuntimeError as err:
+        if device != "auto" or "out of memory" not in str(err):
+            raise
+        print("GPU memory is full; writing the text on the CPU, which is slower.", file=sys.stderr)
+    load_whisper.cache_clear()
+    return write_words(samples, language, "cpu", report)
+
+
+def write_words(samples, language, device, report):
     indic = language in INDIC
     model = load_whisper(device, WHISPER_INDIC if indic else WHISPER)
     # Indian scripts need so many tokens that Whisper's limit cuts blocks short and loses speech.
@@ -411,6 +423,8 @@ def process(path, args, report=lambda stage, done=0: None):
     audio = load_audio(path)
     report("language")
     language = args.language or detect_language(audio.mean(axis=0), args.device)
+    if language in INDIC:
+        load_whisper.cache_clear()  # the language model is finished; keep one model on the GPU
     report("text")
     if one_person_per_channel(audio):
         method = "stereo channels"
@@ -435,6 +449,7 @@ def process(path, args, report=lambda stage, done=0: None):
         clips = {spk: np.concatenate([mono[int(a * RATE):int(b * RATE)] for a, b, s in turns if s == spk])
                  for spk in {t[2] for t in turns}}
 
+    load_whisper.cache_clear()  # leave the GPU to the summary model
     words.sort(key=lambda w: w[0])
     if language in INDIC:
         words = correct_words(words, load_corrections())
